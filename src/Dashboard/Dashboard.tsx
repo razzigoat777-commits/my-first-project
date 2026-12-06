@@ -307,6 +307,11 @@ export default function Dashboard() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [resetLoading, setResetLoading] = useState(false);
+
   const [activeSection, setActiveSection] = useState<Section>("overview");
   const [form, setForm] = useState<SiteContent>({ ...defaultSiteContent });
   const [loadingDraft, setLoadingDraft] = useState(false);
@@ -355,8 +360,22 @@ export default function Dashboard() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      void checkSession();
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setIsOpen(true);
+        setIsResettingPassword(true);
+        setIsAuthenticated(false);
+        setCheckingAuth(false);
+        setMessage({
+          type: "info",
+          text: "Enter your new password below.",
+        });
+        return;
+      }
+
+      window.setTimeout(() => {
+        if (mounted) void checkSession();
+      }, 0);
     });
 
     return () => {
@@ -491,6 +510,115 @@ export default function Dashboard() {
     } finally {
       setCheckingAuth(false);
     }
+  };
+
+  // Send password recovery email
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      showMessage("error", "Enter your email address first.");
+      return;
+    }
+
+    setResetLoading(true);
+    setMessage(null);
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        {
+          redirectTo: window.location.origin,
+        },
+      );
+
+      if (error) throw error;
+
+      showMessage(
+        "success",
+        "Recovery email sent. Check your Gmail inbox and spam folder.",
+      );
+    } catch (error) {
+      console.error("Password recovery email failed:", error);
+      showMessage(
+        "error",
+        getSupabaseErrorMessage(
+          error,
+          "Could not send the recovery email.",
+        ),
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  // Save the new password
+  const handleUpdatePassword = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+
+    if (newPassword.length < 8) {
+      showMessage(
+        "error",
+        "Your new password must contain at least 8 characters.",
+      );
+      return;
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      showMessage("error", "The passwords do not match.");
+      return;
+    }
+
+    setResetLoading(true);
+    setMessage(null);
+
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (error) throw error;
+
+      await supabase.auth.signOut();
+
+      setIsAuthenticated(false);
+      setIsResettingPassword(false);
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPassword("");
+
+      showMessage(
+        "success",
+        "Password updated successfully. You can now sign in.",
+      );
+    } catch (error) {
+      console.error("Password update failed:", error);
+      showMessage(
+        "error",
+        getSupabaseErrorMessage(
+          error,
+          "Could not update your password.",
+        ),
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const handleBackToLogin = async () => {
+    setResetLoading(true);
+
+    try {
+      await supabase.auth.signOut();
+    } catch (error) {
+      console.error("Could not close password recovery session:", error);
+    }
+
+    setIsResettingPassword(false);
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setMessage(null);
+    setResetLoading(false);
   };
 
   const handleLogout = async () => {
@@ -1817,59 +1945,160 @@ export default function Dashboard() {
                 </div>
 
                 <span className="dashboard-eyebrow">PRIVATE ACCESS</span>
-                <h2>Admin login</h2>
-                <p>Sign in with your administrator account.</p>
 
-                <form onSubmit={handleLogin}>
-                  <label className="dashboard-field">
-                    <span>Email address</span>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(event) => setEmail(event.target.value)}
-                      placeholder="admin@example.com"
-                      autoComplete="username"
-                      required
-                    />
-                  </label>
+                {isResettingPassword ? (
+                  <>
+                    <h2>New password</h2>
+                    <p>
+                      Create a new password for your administrator account.
+                    </p>
 
-                  <label className="dashboard-field">
-                    <span>Password</span>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      placeholder="Enter your password"
-                      autoComplete="current-password"
-                      required
-                    />
-                  </label>
-
-                  {message && (
-                    <div className={`dashboard-message ${message.type}`}>
-                      <AlertCircle size={17} />
-                      {message.text}
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    className="dashboard-primary dashboard-login-submit"
-                    disabled={checkingAuth}
-                  >
-                    {checkingAuth ? (
-                      <>
-                        <Loader2
-                          size={17}
-                          className="dashboard-spin"
+                    <form onSubmit={handleUpdatePassword}>
+                      <label className="dashboard-field">
+                        <span>New password</span>
+                        <input
+                          type="password"
+                          value={newPassword}
+                          onChange={(event) =>
+                            setNewPassword(event.target.value)
+                          }
+                          placeholder="At least 8 characters"
+                          autoComplete="new-password"
+                          minLength={8}
+                          required
                         />
-                        Checking access...
-                      </>
-                    ) : (
-                      "SIGN IN"
-                    )}
-                  </button>
-                </form>
+                      </label>
+
+                      <label className="dashboard-field">
+                        <span>Confirm new password</span>
+                        <input
+                          type="password"
+                          value={confirmNewPassword}
+                          onChange={(event) =>
+                            setConfirmNewPassword(event.target.value)
+                          }
+                          placeholder="Repeat your new password"
+                          autoComplete="new-password"
+                          required
+                        />
+                      </label>
+
+                      {message && (
+                        <div
+                          className={`dashboard-message ${message.type}`}
+                        >
+                          <AlertCircle size={17} />
+                          {message.text}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="dashboard-primary dashboard-login-submit"
+                        disabled={resetLoading}
+                      >
+                        {resetLoading ? (
+                          <>
+                            <Loader2
+                              size={17}
+                              className="dashboard-spin"
+                            />
+                            Updating password...
+                          </>
+                        ) : (
+                          "UPDATE PASSWORD"
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="dashboard-secondary"
+                        onClick={() => void handleBackToLogin()}
+                        disabled={resetLoading}
+                      >
+                        BACK TO LOGIN
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <>
+                    <h2>Admin login</h2>
+                    <p>Sign in with your administrator account.</p>
+
+                    <form onSubmit={handleLogin}>
+                      <label className="dashboard-field">
+                        <span>Email address</span>
+                        <input
+                          type="email"
+                          value={email}
+                          onChange={(event) => setEmail(event.target.value)}
+                          placeholder="admin@example.com"
+                          autoComplete="username"
+                          required
+                        />
+                      </label>
+
+                      <label className="dashboard-field">
+                        <span>Password</span>
+                        <input
+                          type="password"
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          placeholder="Enter your password"
+                          autoComplete="current-password"
+                          required
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleForgotPassword()}
+                        disabled={resetLoading}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "var(--accent-color, #c9a45c)",
+                          cursor: "pointer",
+                          padding: "8px 0",
+                          fontSize: "13px",
+                          textAlign: "right",
+                          width: "100%",
+                        }}
+                      >
+                        {resetLoading
+                          ? "Sending email..."
+                          : "Forgot Password?"}
+                      </button>
+
+                      {message && (
+                        <div
+                          className={`dashboard-message ${message.type}`}
+                        >
+                          <AlertCircle size={17} />
+                          {message.text}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="dashboard-primary dashboard-login-submit"
+                        disabled={checkingAuth}
+                      >
+                        {checkingAuth ? (
+                          <>
+                            <Loader2
+                              size={17}
+                              className="dashboard-spin"
+                            />
+                            Checking access...
+                          </>
+                        ) : (
+                          "SIGN IN"
+                        )}
+                      </button>
+                    </form>
+                  </>
+                )}
               </div>
             ) : (
               <div className="dashboard-layout">
